@@ -1,11 +1,10 @@
 package com.zaneschepke.wireguardautotunnel
 
 import android.app.Application
-import android.content.ComponentCallbacks2
 import android.os.StrictMode
 import androidx.core.os.UserManagerCompat
 import androidx.work.Configuration
-import com.wgtunnel.backend.Backend
+import co.touchlab.kermit.Logger
 import com.wgtunnel.backend.BackendLog
 import com.wgtunnel.backend.LogLevel
 import com.wgtunnel.backend.service.AlwaysOnCallback
@@ -20,6 +19,7 @@ import com.zaneschepke.wireguardautotunnel.core.tunnel.AppProvider
 import com.zaneschepke.wireguardautotunnel.core.tunnel.TunnelOriginHolder
 import com.zaneschepke.wireguardautotunnel.core.tunnel.TunnelProvider
 import com.zaneschepke.wireguardautotunnel.core.worker.UpdateCheckWorker
+import com.zaneschepke.wireguardautotunnel.data.backup.DatabaseBackup
 import com.zaneschepke.wireguardautotunnel.di.Dispatcher
 import com.zaneschepke.wireguardautotunnel.di.Scope
 import com.zaneschepke.wireguardautotunnel.di.appModule
@@ -29,13 +29,16 @@ import com.zaneschepke.wireguardautotunnel.di.dispatchersModule
 import com.zaneschepke.wireguardautotunnel.di.networkModule
 import com.zaneschepke.wireguardautotunnel.di.tunnelBackendProviderModule
 import com.zaneschepke.wireguardautotunnel.di.workerModule
-import com.zaneschepke.wireguardautotunnel.domain.repository.GeneralSettingRepository
+import com.zaneschepke.wireguardautotunnel.domain.repository.IntegrationSettingsRepository
 import com.zaneschepke.wireguardautotunnel.notification.NotificationService
+import com.zaneschepke.wireguardautotunnel.service.autotunnel.AutoTunnelEvents
+import com.zaneschepke.wireguardautotunnel.service.autotunnel.AutoTunnelStateHolder
 import com.zaneschepke.wireguardautotunnel.util.Constants
-import com.zaneschepke.wireguardautotunnel.util.ReleaseTree
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.get
 import org.koin.android.ext.android.inject
@@ -47,7 +50,8 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.context.GlobalContext.startKoin
 import org.koin.core.option.viewModelScopeFactory
 import org.koin.core.qualifier.named
-import timber.log.Timber
+
+private val log = Logger.withTag("WireGuardAutoTunnel")
 
 class WireGuardAutoTunnel : Application(), KoinComponent, Configuration.Provider {
 
@@ -62,7 +66,7 @@ class WireGuardAutoTunnel : Application(), KoinComponent, Configuration.Provider
 
     private val tunnelCoordinator: TunnelCoordinator by inject()
 
-    private val backend: Backend by inject()
+    private val autoTunnelStateHolder: AutoTunnelStateHolder by inject()
 
     private val alwaysOnCallback =
         object : AlwaysOnCallback {
@@ -75,6 +79,8 @@ class WireGuardAutoTunnel : Application(), KoinComponent, Configuration.Provider
             }
 
             override fun onVpnRevoked() {
+                // Before our tunnels stop, so auto tunnel doesn't take the VPN straight back
+                autoTunnelStateHolder.notifyVpnRevoked()
                 startupCoordinator.markVpnRevoked()
                 applicationScope.launch { startupCoordinator.handleVpnRevoked() }
             }
@@ -83,6 +89,7 @@ class WireGuardAutoTunnel : Application(), KoinComponent, Configuration.Provider
     @OptIn(KoinViewModelScopeApi::class)
     override fun onCreate() {
         super.onCreate()
+        DatabaseBackup.applyPendingRestore(this)
         BackendLog.setMinLevel(if (BuildConfig.DEBUG) LogLevel.Debug else LogLevel.Info)
         startKoin {
             androidContext(this@WireGuardAutoTunnel)
@@ -103,13 +110,10 @@ class WireGuardAutoTunnel : Application(), KoinComponent, Configuration.Provider
         notificationService.createAllChannels()
 
         if (BuildConfig.DEBUG) {
-            Timber.plant(Timber.DebugTree())
             StrictMode.setThreadPolicy(
                 StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build(),
             )
             StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectAll().penaltyLog().build())
-        } else {
-            Timber.plant(ReleaseTree())
         }
 
         RuntimeManager.alwaysOnCallback = alwaysOnCallback
@@ -118,7 +122,11 @@ class WireGuardAutoTunnel : Application(), KoinComponent, Configuration.Provider
         val provider = get<TunnelProvider>()
 
         // for notifications
-        dispatcher.bind(applicationScope, provider.events, tunnelCoordinator.errors)
+        dispatcher.bind(
+            applicationScope,
+            merge(provider.events, get<AutoTunnelEvents>().events),
+            tunnelCoordinator.errors,
+        )
         get<TunnelOriginHolder>().bind(applicationScope, tunnelCoordinator.actions)
         get<AppProvider>().bind(applicationScope)
 
@@ -141,13 +149,18 @@ class WireGuardAutoTunnel : Application(), KoinComponent, Configuration.Provider
     private fun refreshShortcuts() {
         if (!UserManagerCompat.isUserUnlocked(this)) return
         applicationScope.launch(ioDispatcher) {
-            runCatching {
+            try {
                 boostrapCoordinator.isReady.first { it }
-                if (get<GeneralSettingRepository>().getGeneralSettings().isShortcutsEnabled) {
+                if (
+                    get<IntegrationSettingsRepository>().getIntegrationSettings().isShortcutsEnabled
+                ) {
                     get<ShortcutManager>().addShortcuts()
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.w(e) { "Failed to refresh shortcuts" }
             }
-                .onFailure { Timber.w(it, "Failed to refresh shortcuts") }
         }
     }
 
@@ -159,7 +172,7 @@ class WireGuardAutoTunnel : Application(), KoinComponent, Configuration.Provider
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         // numeric compare also covers the deprecated levels above background on older apis
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+        if (level >= TRIM_MEMORY_BACKGROUND) {
             applicationScope.launch { get<LogReader>().clearBufferedLogs() }
         }
     }

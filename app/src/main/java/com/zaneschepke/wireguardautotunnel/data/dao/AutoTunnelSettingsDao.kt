@@ -21,4 +21,19 @@ interface AutoTunnelSettingsDao {
 
     @Query("UPDATE auto_tunnel_settings SET disable_on_captive_portal = :enabled")
     suspend fun updateDisableOnCaptivePortal(enabled: Boolean)
+
+    @Query("UPDATE auto_tunnel_settings SET is_wifi_without_internet_as_mobile_enabled = :enabled")
+    suspend fun updateWifiWithoutInternetAsMobile(enabled: Boolean)
+
+    @Query("UPDATE auto_tunnel_settings SET is_android_auto_settle_enabled = :enabled")
+    suspend fun updateAndroidAutoSettle(enabled: Boolean)
+
+    @Query("UPDATE auto_tunnel_settings SET is_respect_other_vpn_enabled = :enabled")
+    suspend fun updateRespectOtherVpn(enabled: Boolean)
+
+    @Query("UPDATE auto_tunnel_settings SET is_tunnel_fallback_enabled = :enabled")
+    suspend fun updateTunnelFallback(enabled: Boolean)
+
+    @Query("UPDATE auto_tunnel_settings SET wifi_stop_delay_sec = :seconds")
+    suspend fun updateWifiStopDelay(seconds: Int)
 }

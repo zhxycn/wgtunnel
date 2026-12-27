@@ -24,7 +24,7 @@ fun InterfaceFields(
     val keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (!uiState.isGlobalConfig) {
+        if (uiState.tunnel?.isGlobalConfig != true) {
             BasicInterfaceFields(
                 interfaceState = uiState.draft.config.`interface`,
                 onInterfaceChange = onInterfaceChange,

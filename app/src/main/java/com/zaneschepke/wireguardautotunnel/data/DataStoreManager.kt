@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import co.touchlab.kermit.Logger
 import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
@@ -13,7 +14,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import timber.log.Timber
+
+private val log = Logger.withTag("DataStoreManager")
 
 class DataStoreManager(
     private val context: Context,
@@ -24,7 +26,6 @@ class DataStoreManager(
     val dataStore = context.dataStore
 
     companion object {
-        val locationDisclosureShown = booleanPreferencesKey("LOCATION_DISCLOSURE_SHOWN")
         val batteryDisableShown = booleanPreferencesKey("BATTERY_OPTIMIZE_DISABLE_SHOWN")
         val notificationPermissionRequested =
             booleanPreferencesKey("NOTIFICATION_PERMISSION_REQUESTED")
@@ -41,7 +42,7 @@ class DataStoreManager(
             try {
                 dataStore.data.first()
             } catch (e: IOException) {
-                Timber.e(e)
+                log.e(e) { e.message ?: "Error" }
             }
         }
     }
@@ -51,9 +52,9 @@ class DataStoreManager(
             try {
                 dataStore.edit { it[key] = value }
             } catch (e: IOException) {
-                Timber.e(e)
+                log.e(e) { e.message ?: "Error" }
             } catch (e: Exception) {
-                Timber.e(e)
+                log.e(e) { e.message ?: "Error" }
             }
         }
     }
@@ -63,9 +64,9 @@ class DataStoreManager(
             try {
                 dataStore.edit { it.remove(key) }
             } catch (e: IOException) {
-                Timber.e(e)
+                log.e(e) { e.message ?: "Error" }
             } catch (e: Exception) {
-                Timber.e(e)
+                log.e(e) { e.message ?: "Error" }
             }
         }
     }
@@ -77,7 +78,7 @@ class DataStoreManager(
             try {
                 dataStore.data.map { it[key] }.first()
             } catch (e: IOException) {
-                Timber.e(e)
+                log.e(e) { e.message ?: "Error" }
                 null
             }
         }

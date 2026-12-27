@@ -5,29 +5,37 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.dokar.sonner.ToastType
 import com.zaneschepke.wireguardautotunnel.R
+import com.zaneschepke.wireguardautotunnel.ui.common.EmptyStateHeader
 import com.zaneschepke.wireguardautotunnel.ui.screens.settings.logs.components.LogList
 import com.zaneschepke.wireguardautotunnel.ui.screens.settings.logs.components.LogsBottomSheet
-import com.zaneschepke.wireguardautotunnel.ui.screens.tunnels.components.EmptyStateLottie
 import com.zaneschepke.wireguardautotunnel.ui.sideeffect.LocalSideEffect
 import com.zaneschepke.wireguardautotunnel.util.StringValue
 import com.zaneschepke.wireguardautotunnel.viewmodel.LoggerViewModel
 import com.zaneschepke.wireguardautotunnel.viewmodel.SharedAppViewModel
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.viewmodel.koinActivityViewModel
 import org.orbitmvi.orbit.compose.collectAsState
@@ -44,42 +52,34 @@ fun LogsScreen(
 
     val lazyColumnListState = rememberLazyListState()
     var isAutoScrolling by rememberSaveable { mutableStateOf(true) }
-    var lastScrollPosition by rememberSaveable { mutableIntStateOf(0) }
     var showLogsSheet by rememberSaveable { mutableStateOf(false) }
 
     sharedViewModel.collectSideEffect { sideEffect ->
         if (sideEffect is LocalSideEffect.Sheet.LoggerActions) showLogsSheet = true
     }
 
-    LaunchedEffect(isAutoScrolling) {
-        if (isAutoScrolling) {
-            lazyColumnListState.scrollToItem(loggerState.messages.size)
+    // Keyed on the newest line, since the count stops changing once the buffer is full
+    val newestId = loggerState.messages.lastOrNull()?.id
+    LaunchedEffect(newestId, isAutoScrolling) {
+        if (isAutoScrolling && newestId != null) {
+            lazyColumnListState.scrollToItem(loggerState.messages.lastIndex)
         }
     }
 
-    LaunchedEffect(loggerState.messages.size) {
-        if (isAutoScrolling) {
-            lazyColumnListState.scrollToItem(loggerState.messages.size)
-        }
-    }
-
+    // Only the user's own scrolling stops following new lines, not old ones dropping off the top
     LaunchedEffect(lazyColumnListState) {
-        snapshotFlow { lazyColumnListState.firstVisibleItemIndex }
-            .collect { currentScrollPosition ->
-                if (currentScrollPosition < lastScrollPosition && isAutoScrolling) {
-                    isAutoScrolling = false
+        launch {
+            lazyColumnListState.interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is DragInteraction.Start -> isAutoScrolling = false
+                    is DragInteraction.Stop,
+                    is DragInteraction.Cancel ->
+                        if (!lazyColumnListState.canScrollForward) isAutoScrolling = true
                 }
-                val visible = lazyColumnListState.layoutInfo.visibleItemsInfo
-                if (
-                    visible.isNotEmpty() &&
-                        visible.last().index ==
-                            lazyColumnListState.layoutInfo.totalItemsCount - 1 &&
-                        !isAutoScrolling
-                ) {
-                    isAutoScrolling = true
-                }
-                lastScrollPosition = currentScrollPosition
             }
+        }
+        snapshotFlow { lazyColumnListState.canScrollForward }
+            .collect { canScrollForward -> if (!canScrollForward) isAutoScrolling = true }
     }
 
     if (showLogsSheet) {
@@ -111,8 +111,20 @@ fun LogsScreen(
         label = "LogsContentTransition",
     ) { isEmpty ->
         if (isEmpty) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                EmptyStateLottie(message = stringResource(R.string.no_tunnels_yet))
+            // offset from the top by a share of the window height, so it lines up with the tunnels
+            // empty state and doesn't move when the bottom bar returns during back navigation
+            val windowHeight =
+                with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+            Box(
+                modifier = Modifier.fillMaxSize().padding(top = windowHeight * 0.2f),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                EmptyStateHeader(
+                    icon = rememberVectorPainter(Icons.AutoMirrored.Outlined.Article),
+                    title = stringResource(R.string.no_logs_yet),
+                    message = stringResource(R.string.logs_empty_hint),
+                    modifier = Modifier.padding(horizontal = 40.dp),
+                )
             }
         } else {
             LogList(

@@ -13,4 +13,14 @@ interface AutoTunnelSettingsRepository {
     suspend fun updateAutoTunnelEnabled(enabled: Boolean)
 
     suspend fun updateDisableOnCaptivePortal(enabled: Boolean)
+
+    suspend fun updateWifiWithoutInternetAsMobile(enabled: Boolean)
+
+    suspend fun updateAndroidAutoSettle(enabled: Boolean)
+
+    suspend fun updateRespectOtherVpn(enabled: Boolean)
+
+    suspend fun updateTunnelFallback(enabled: Boolean)
+
+    suspend fun updateWifiStopDelay(seconds: Int)
 }

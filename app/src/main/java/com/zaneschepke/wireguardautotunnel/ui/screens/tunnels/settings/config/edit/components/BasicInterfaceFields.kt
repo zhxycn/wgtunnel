@@ -5,22 +5,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.unit.dp
-import com.wgtunnel.parser.crypto.Key
 import com.zaneschepke.wireguardautotunnel.R
 import com.zaneschepke.wireguardautotunnel.ui.LocalIsAndroidTV
 import com.zaneschepke.wireguardautotunnel.ui.common.functions.rememberClipboardHelper
@@ -37,7 +33,7 @@ fun BasicInterfaceFields(
     autoAddressPrefixes: String,
     onAutoAddressPrefixesChange: (String) -> Unit,
 ) {
-    val locale = Locale.current.platformLocale
+    val locale = LocalLocale.current.platformLocale
     val clipboardManager = rememberClipboardHelper()
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -48,27 +44,14 @@ fun BasicInterfaceFields(
             hint =
                 stringResource(R.string.hint_template, stringResource(R.string.base64_key))
                     .lowercase(locale),
-            visualTransformation =
-                if (showPrivateKey) VisualTransformation.None else PasswordVisualTransformation(),
+            textObfuscationMode =
+                if (showPrivateKey) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
             trailing =
                 if (!LocalIsAndroidTV.current) {
                     {
-                        IconButton(
-                            onClick = {
-                                val privateKey = Key.generatePrivateKey()
-                                val publicKey = Key.generatePublicKey(privateKey)
-                                onInterfaceChange(
-                                    interfaceState.copy(
-                                        privateKey = privateKey.toBase64(),
-                                        publicKey = publicKey.toBase64(),
-                                    ),
-                                )
-                            },
-                        ) {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                stringResource(R.string.rotate_keys),
-                                tint = MaterialTheme.colorScheme.onSurface,
+                        RotateKeysButton { privateKey, publicKey ->
+                            onInterfaceChange(
+                                interfaceState.copy(privateKey = privateKey, publicKey = publicKey),
                             )
                         }
                     }

@@ -1,6 +1,8 @@
 package com.zaneschepke.wireguardautotunnel.domain.model
 
 import com.wgtunnel.backend.Tunnel
+import com.wgtunnel.backend.autotunnel.FailoverTiming
+import com.wgtunnel.backend.autotunnel.UnreachableAction
 import com.wgtunnel.parser.Config
 import com.wgtunnel.parser.InterfaceSection
 import com.wgtunnel.parser.PeerSection
@@ -27,9 +29,32 @@ data class TunnelConfig(
     val groupId: Int? = null,
     val entryTunnelId: Int? = null,
     val autoAddressPrefixes: String = "",
+    val onUnreachable: UnreachableAction = UnreachableAction.KeepRetrying,
+    val failoverTiming: FailoverTiming = FailoverTiming.AfterRecovery,
+    val fallbackTunnelIds: List<Int> = emptyList(),
+    val fallbackGroupId: Int? = null,
 ) {
 
+    fun resolveFallbacks(tunnels: List<TunnelConfig>): List<TunnelConfig> {
+        val others = tunnels.filter { it.id != id && !it.isGlobalConfig }
+        return if (fallbackGroupId != null) {
+            others.filter { it.groupId == fallbackGroupId }.sortedBy { it.position }
+        } else {
+            fallbackTunnelIds.mapNotNull { fallback -> others.firstOrNull { it.id == fallback } }
+        }
+    }
+
     fun toSummary() = TunnelSummary(id = id, name = name)
+
+    /**
+     * The config text for an export. DisallowedIPs is a WG Tunnel key, so a config that uses it is
+     * written in the form other WireGuard apps can read, which WG Tunnel restores on import.
+     */
+    fun exportQuickConfig(): String {
+        val config = runCatching { getConfig() }.getOrNull() ?: return quickConfig
+        if (config.peers.none { !it.disallowedIPs.isNullOrBlank() }) return quickConfig
+        return config.asCompatibleQuickString()
+    }
 
     fun getConfig(): Config {
         return Config.parseQuickString(quickConfig)
@@ -42,13 +67,20 @@ data class TunnelConfig(
         monitoringSettings: MonitoringSettings,
         scriptsEnabled: Boolean,
         generalSettings: GeneralSettings,
-    ): Tunnel = BackendTunnel(this, generalSettings, monitoringSettings, scriptsEnabled)
+        entry: TunnelConfig? = null,
+    ): Tunnel = BackendTunnel(this, generalSettings, monitoringSettings, scriptsEnabled, entry)
+
+    fun backendIpStrategy(): Tunnel.IpStrategy =
+        if (isIpv6Preferred) Tunnel.IpStrategy.PreferIpv6(recoveryEnabled = ipv6RestoreEnabled)
+        else Tunnel.IpStrategy.Ipv4Only
 
     private class BackendTunnel(
         private val config: TunnelConfig,
         private val generalSettings: GeneralSettings,
         private val monitoringSettings: MonitoringSettings,
         override val scriptsEnabled: Boolean,
+        // The multihop entry tunnel, whose own setting picks its endpoint family
+        private val entry: TunnelConfig?,
     ) : Tunnel {
 
         override val id: Int
@@ -64,10 +96,13 @@ data class TunnelConfig(
             get() = generalSettings.strictSplitTunnelEnabled
 
         override val ipStrategy: Tunnel.IpStrategy
-            get() =
-                if (config.isIpv6Preferred)
-                    Tunnel.IpStrategy.PreferIpv6(recoveryEnabled = config.ipv6RestoreEnabled)
-                else Tunnel.IpStrategy.Ipv4Only
+            get() = config.backendIpStrategy()
+
+        override val entryIpStrategy: Tunnel.IpStrategy
+            get() = entry?.backendIpStrategy() ?: ipStrategy
+
+        override val entryDynamicDnsRecovery: Boolean
+            get() = entry?.isDDNSTunnel == true
 
         override val features: Set<Tunnel.Feature>
             get() = buildSet {
@@ -80,11 +115,11 @@ data class TunnelConfig(
                 }
                 add(
                     Tunnel.Feature.Recovery(
-                        seamlessRecovery = generalSettings.seamlessRecoveryEnabled,
+                        seamlessRecovery = monitoringSettings.seamlessRecoveryEnabled,
                         dynamicDnsRecovery = config.isDDNSTunnel,
                         ipv4Fallback = config.isIpv6Preferred,
                         ipv6Recovery = config.ipv6RestoreEnabled,
-                        bounceDelaySeconds = generalSettings.seamlessRecoveryBounceDelaySec,
+                        bounceDelaySeconds = monitoringSettings.seamlessRecoveryBounceDelaySec,
                     ),
                 )
             }
@@ -93,6 +128,7 @@ data class TunnelConfig(
     }
 
     companion object {
+        const val MAX_FALLBACKS = 3
 
         fun fromConfig(config: Config, nameIfMissing: String? = null): TunnelConfig {
             return TunnelConfig(

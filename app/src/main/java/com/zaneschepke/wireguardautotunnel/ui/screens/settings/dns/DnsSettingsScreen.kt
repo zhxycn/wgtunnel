@@ -22,7 +22,6 @@ import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,15 +31,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.unit.dp
 import com.zaneschepke.networkmonitor.PrivateDnsMode
 import com.zaneschepke.wireguardautotunnel.R
 import com.zaneschepke.wireguardautotunnel.domain.constants.TunnelDns
 import com.zaneschepke.wireguardautotunnel.domain.enums.BootstrapDnsProtocol
-import com.zaneschepke.wireguardautotunnel.domain.enums.ForeignDnsPolicy
+import com.zaneschepke.wireguardautotunnel.domain.enums.SplitDnsSuffixTarget
 import com.zaneschepke.wireguardautotunnel.domain.enums.TunnelDnsMode
 import com.zaneschepke.wireguardautotunnel.domain.enums.TunnelDnsProtocol
 import com.zaneschepke.wireguardautotunnel.domain.enums.TunnelMode
@@ -57,7 +56,6 @@ import com.zaneschepke.wireguardautotunnel.ui.screens.settings.dns.components.Sp
 import com.zaneschepke.wireguardautotunnel.ui.screens.settings.dns.components.TransitDnsPolicyBottomSheet
 import com.zaneschepke.wireguardautotunnel.ui.screens.settings.dns.components.TunnelDnsModeBottomSheet
 import com.zaneschepke.wireguardautotunnel.ui.sideeffect.LocalSideEffect
-import com.zaneschepke.wireguardautotunnel.ui.theme.Disabled
 import com.zaneschepke.wireguardautotunnel.util.extensions.launchNetworkAndInternetSettings
 import com.zaneschepke.wireguardautotunnel.viewmodel.DnsViewModel
 import com.zaneschepke.wireguardautotunnel.viewmodel.SharedAppViewModel
@@ -128,8 +126,8 @@ fun DnsSettingsScreen(
 
     if (showTransitPolicySheet) {
         TransitDnsPolicyBottomSheet(
-            onPolicyChange = viewModel::setForeignDnsPolicy,
-            policy = uiState.dnsSettings.foreignDnsPolicy,
+            onPolicyChange = viewModel::setTransitDnsPolicy,
+            policy = uiState.dnsSettings.transitDnsPolicy,
         ) {
             showTransitPolicySheet = false
         }
@@ -312,7 +310,7 @@ fun DnsSettingsScreen(
                                         R.string.hint_template,
                                         stringResource(R.string.comma_separated),
                                     )
-                                    .lowercase(Locale.current.platformLocale),
+                                    .lowercase(LocalLocale.current.platformLocale),
                             label = stringResource(R.string.dns_servers),
                             value = uiState.globalDnsServers,
                             onValueChange = viewModel::setGlobalDnsServers,
@@ -420,8 +418,26 @@ fun DnsSettingsScreen(
                                     },
                                     title = stringResource(R.string.split_suffix_target),
                                     description = {
+                                        (
+                                            val tunnelDnsProtocol,
+                                            val useTunnelDnsServersInSplit,
+                                            val splitSuffixTarget) =
+                                            uiState.dnsSettings
+                                        val target = splitSuffixTarget.asString(context)
                                         DescriptionText(
-                                            uiState.dnsSettings.splitSuffixTarget.asString(context),
+                                            if (
+                                                splitSuffixTarget == SplitDnsSuffixTarget.Tunnel &&
+                                                    tunnelDnsProtocol == TunnelDnsProtocol.Plain &&
+                                                    useTunnelDnsServersInSplit
+                                            ) {
+                                                stringResource(
+                                                    R.string
+                                                        .split_suffix_target_with_search_domains,
+                                                    target,
+                                                )
+                                            } else {
+                                                target
+                                            },
                                         )
                                     },
                                     onClick = { showSplitSuffixTargetSheet = true },
@@ -429,26 +445,11 @@ fun DnsSettingsScreen(
                             }
                         }
                     }
-                    val transitPolicyLocked = sharedUiState.tunnelMode == TunnelMode.PROXY
-                    val transitPolicyValue =
-                        if (transitPolicyLocked) ForeignDnsPolicy.Redirect
-                        else uiState.dnsSettings.foreignDnsPolicy
+                    // The netstack, which proxy mode and the kill switch run on, always redirects
                     SurfaceRow(
-                        leading = {
-                            Icon(
-                                Icons.Outlined.Dns,
-                                contentDescription = null,
-                                tint =
-                                    if (transitPolicyLocked) Disabled
-                                    else MaterialTheme.colorScheme.onSurface,
-                            )
-                        },
+                        leading = { Icon(Icons.Outlined.Dns, contentDescription = null) },
                         trailing = { modifier ->
-                            IconButton(
-                                onClick = { showTransitPolicySheet = true },
-                                modifier,
-                                enabled = !transitPolicyLocked,
-                            ) {
+                            IconButton(onClick = { showTransitPolicySheet = true }, modifier) {
                                 Icon(
                                     Icons.Outlined.ExpandMore,
                                     contentDescription = stringResource(R.string.select),
@@ -457,12 +458,15 @@ fun DnsSettingsScreen(
                         },
                         title = stringResource(R.string.transit_dns_policy),
                         description = {
-                            DescriptionText(
-                                transitPolicyValue.asString(context),
-                                disabled = transitPolicyLocked,
-                            )
+                            DescriptionText(uiState.dnsSettings.transitDnsPolicy.asString(context))
                         },
-                        enabled = !transitPolicyLocked,
+                        inactiveReason =
+                            when {
+                                sharedUiState.nativeVpn -> null
+                                sharedUiState.tunnelMode == TunnelMode.PROXY ->
+                                    stringResource(R.string.transit_redirect_in_proxy_mode)
+                                else -> stringResource(R.string.transit_redirect_with_kill_switch)
+                            },
                         onClick = { showTransitPolicySheet = true },
                     )
                 }

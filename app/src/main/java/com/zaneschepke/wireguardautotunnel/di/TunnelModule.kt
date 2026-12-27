@@ -1,5 +1,7 @@
 package com.zaneschepke.wireguardautotunnel.di
 
+import android.net.NetworkCapabilities
+import co.touchlab.kermit.Logger
 import com.wgtunnel.backend.ApplicationProvider
 import com.wgtunnel.backend.Backend
 import com.wgtunnel.backend.TunnelBackend
@@ -37,13 +39,16 @@ import org.koin.core.module.dsl.singleOf
 import org.koin.core.qualifier.named
 import org.koin.dsl.bind
 import org.koin.dsl.module
-import timber.log.Timber
+
+private val log = Logger.withTag("TunnelModule")
 
 val tunnelBackendProviderModule = module {
     single<TunnelNotificationService> { AndroidTunnelNotificationService(get()) }
     single { AppVisibilityObserver() }
     // Eager, so it sees the app go to the background and starts on the main thread
-    single(createdAtStart = true) { AppLockManager(get(), get(), get(named(Scope.APPLICATION))) }
+    single(createdAtStart = true) {
+        AppLockManager(androidContext(), get(), get(), get(named(Scope.APPLICATION)))
+    }
     singleOf(::TunnelEventDispatcher)
 
     singleOf(::TunnelOriginHolder)
@@ -54,8 +59,9 @@ val tunnelBackendProviderModule = module {
             notificationService = get(),
             tunnelNotificationService = get(),
             tunnelRepository = get(),
-            settingsRepository = get(),
+            notificationRepository = get(),
             tunnelOriginHolder = get(),
+            autoTunnelStateHolder = get(),
         )
     } bind ApplicationProvider::class
 
@@ -79,7 +85,7 @@ val tunnelBackendProviderModule = module {
                             }
                         }
                     } catch (e: ShellException) {
-                        Timber.e(e)
+                        log.e(e) { e.message }
                         null
                     }
                 }
@@ -89,6 +95,12 @@ val tunnelBackendProviderModule = module {
                         .flow
                         .distinctUntilChangedBy { it.wifiDetectionMethod }
                         .map { it.wifiDetectionMethod.to() }
+
+                override val wifiWithoutInternetAsMobile =
+                    get<AutoTunnelSettingsRepository>()
+                        .flow
+                        .distinctUntilChangedBy { it.isWifiWithoutInternetAsMobileEnabled }
+                        .map { it.isWifiWithoutInternetAsMobileEnabled }
             },
             get<CoroutineScope>(named(Scope.APPLICATION)),
         )
@@ -96,7 +108,7 @@ val tunnelBackendProviderModule = module {
 
     single<Backend> {
         val scope = get<CoroutineScope>(named(Scope.APPLICATION))
-        val androidMonitor = get<com.zaneschepke.networkmonitor.NetworkMonitor>()
+        val androidMonitor = get<NetworkMonitor>()
 
         val mappedNetworkState: StateFlow<NetworkSnapshot?> =
             androidMonitor.connectivityStateFlow
@@ -107,6 +119,10 @@ val tunnelBackendProviderModule = module {
                         hasIpv6 = state.hasIpv6,
                         isUsable = state.hasUsableNetwork(),
                         network = state.activeNetwork.network,
+                        isValidated =
+                            state.activeNetwork.capabilities?.hasCapability(
+                                NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+                            ) == true,
                     )
                 }
                 .stateIn(scope = scope, started = SharingStarted.Eagerly, initialValue = null)
@@ -121,6 +137,7 @@ val tunnelBackendProviderModule = module {
     single<TunnelProvider> {
         TunnelBackendProvider(
             get<Backend>(),
+            get(),
             get(named(Scope.APPLICATION)),
             get(named(Dispatcher.IO)),
         )

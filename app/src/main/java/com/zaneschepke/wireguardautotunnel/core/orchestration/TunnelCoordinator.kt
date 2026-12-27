@@ -1,5 +1,6 @@
 package com.zaneschepke.wireguardautotunnel.core.orchestration
 
+import co.touchlab.kermit.Logger
 import com.dokar.sonner.ToastType
 import com.wgtunnel.backend.model.BackendMode
 import com.wgtunnel.parser.AmneziaConfigNormalizer
@@ -7,6 +8,8 @@ import com.wgtunnel.parser.Config
 import com.wgtunnel.parser.ConfigReconciler
 import com.zaneschepke.wireguardautotunnel.R
 import com.zaneschepke.wireguardautotunnel.core.event.TunnelErrorEvent
+import com.zaneschepke.wireguardautotunnel.core.integration.AdGuardAutomation
+import com.zaneschepke.wireguardautotunnel.core.integration.hasProxyTunnel
 import com.zaneschepke.wireguardautotunnel.core.tunnel.StrictSplitDefaults
 import com.zaneschepke.wireguardautotunnel.core.tunnel.TunnelProvider
 import com.zaneschepke.wireguardautotunnel.data.repository.RoomDnsSettingsRepository
@@ -47,7 +50,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import timber.log.Timber
+
+private val log = Logger.withTag("TunnelCoordinator")
 
 class TunnelCoordinator(
     private val tunnelProvider: TunnelProvider,
@@ -62,6 +66,7 @@ class TunnelCoordinator(
     lockdownModeRepository: LockdownSettingsRepository,
     private val appStateRepository: AppStateRepository,
     private val strictSplitDefaults: StrictSplitDefaults,
+    private val adGuardAutomation: AdGuardAutomation,
     scope: CoroutineScope,
 ) {
 
@@ -116,32 +121,37 @@ class TunnelCoordinator(
                     runtimeSettingsSnapshot,
                     tunnelRepository.userTunnelsFlow,
                     backendStatus,
-                ) { snapshot, tunnels, status ->
+                ) { (val general, val monitoring), tunnels, status ->
                     val activeIds = status.activeTunnels.keys
                     LiveTunnelFeatureKey(
-                        statsEnabled = snapshot.monitoring.tunnelStatisticsEnabled,
-                        statsInterval = snapshot.monitoring.tunnelStatisticsPollInterval,
-                        seamlessRecovery = snapshot.general.seamlessRecoveryEnabled,
-                        bounceDelaySec = snapshot.general.seamlessRecoveryBounceDelaySec,
+                        statsEnabled = monitoring.tunnelStatisticsEnabled,
+                        statsInterval = monitoring.tunnelStatisticsPollInterval,
+                        seamlessRecovery = monitoring.seamlessRecoveryEnabled,
+                        bounceDelaySec = monitoring.seamlessRecoveryBounceDelaySec,
                         perTunnel =
-                            tunnels.associate { tun ->
-                                tun.id to
+                            tunnels.associate {
+                                (
+                                    val id,
+                                    val isIpv6Preferred,
+                                    val ipv6RestoreEnabled,
+                                    val isDDNSTunnel) ->
+                                id to
                                     Triple(
-                                        tun.isDDNSTunnel,
-                                        tun.isIpv6Preferred,
-                                        tun.ipv6RestoreEnabled,
+                                        isDDNSTunnel,
+                                        isIpv6Preferred,
+                                        ipv6RestoreEnabled,
                                     )
                             },
                     ) to
                         LiveTunnelFeaturePayload(
-                            general = snapshot.general,
-                            monitoring = snapshot.monitoring,
+                            general = general,
+                            monitoring = monitoring,
                             tunnels = tunnels.filter { it.id in activeIds },
                         )
                 }
                 .distinctUntilChangedBy { it.first }
                 .drop(1)
-                .collect { (_, payload) ->
+                .collect { [_, payload] ->
                     payload.tunnels.forEach { config ->
                         tunnelProvider
                             .updateTunnel(
@@ -149,13 +159,13 @@ class TunnelCoordinator(
                                     payload.monitoring,
                                     payload.general.tunnelScriptingEnabled,
                                     payload.general,
+                                    entry = entryTunnelOf(config),
                                 ),
                             )
                             .onFailure {
-                                Timber.e(
-                                    it,
-                                    "Failed to apply live tunnel features to tunnel ${config.id}",
-                                )
+                                log.e(it) {
+                                    "Failed to apply live tunnel features to tunnel ${config.id}"
+                                }
                             }
                             .onSuccess {
                                 globalEffectRepository.post(
@@ -213,11 +223,27 @@ class TunnelCoordinator(
         startExclusive(config, source)
     }
 
+    /**
+     * For system start triggers. Boot and Always-on can both fire for the same start, and a start
+     * on an active tunnel would restart it, so this keeps whatever is already active or starting.
+     */
+    suspend fun startTunnelIfIdle(config: TunnelConfig) = tunnelMutex.withLock {
+        bootstrapCoordinator.isReady.first { it }
+
+        if (backendStatus.value.activeTunnels.isNotEmpty()) {
+            log.d { "Tunnel already active, skipping start of ${config.name}" }
+            return@withLock
+        }
+
+        markUserOverride()
+        startExclusive(config, TunnelActionSource.USER)
+    }
+
     // enforce single tunnel, for now. We do not clear the last active here as start success
     // replaces it
     private suspend fun startExclusive(config: TunnelConfig, source: TunnelActionSource) {
         if (backendStatus.value.activeTunnels.isNotEmpty()) {
-            stopActiveTunnelsInternal(source, persistLastActive = false)
+            stopActiveTunnelsInternal(source, persistLastActive = false, handOff = true)
         }
 
         startTunnelInternal(config, source)
@@ -300,16 +326,15 @@ class TunnelCoordinator(
                     prefixes = tunnelConfig.autoAddressPrefixes,
                 )
             } catch (error: IllegalArgumentException) {
-                Timber.w(
-                    error,
-                    "Unable to allocate an address from a configured prefix for tunnel ${tunnelConfig.id}",
-                )
+                log.w(error) {
+                    "Unable to allocate an address from a configured prefix for tunnel ${tunnelConfig.id}"
+                }
                 _errors.emit(TunnelErrorEvent.InvalidAutoAddressPrefix(tunnelConfig.id))
                 return
             }
 
         runConfig = runConfig.copy(`interface` = runConfig.`interface`.copy(address = address))
-        settings = strictSplitDefaults.beforeStart(settings, runConfig)
+        settings = strictSplitDefaults.beforeStart(settings, runConfig, lockdownSettings.enabled)
 
         val tunnelDnsConfig = dnsSettings.toTunnelDnsConfigOrNull(runConfig)
         val outerConfig = resolveOuterConfig(tunnelConfig, globalConfig, policy)
@@ -327,16 +352,13 @@ class TunnelCoordinator(
                 }
 
                 TunnelMode.PROXY -> {
-                    BackendMode.Proxy.Standard(
+                    if (lockdownSettings.enabled && !serviceManager.hasVpnPermission()) {
+                        _errors.emit(TunnelErrorEvent.VpnPermissionDenied(tunnelConfig.id))
+                        return
+                    }
+                    BackendMode.Proxy(
                         config = runConfig,
                         proxyConfig = proxySettings.toProxyConfig(),
-                    )
-                }
-
-                TunnelMode.LOCK_DOWN -> {
-                    BackendMode.Proxy.KillSwitchPrimary(
-                        runConfig,
-                        lockdownSettings.toKillSwitchConfig(),
                     )
                 }
             }
@@ -348,6 +370,7 @@ class TunnelCoordinator(
                         monitoringSettings,
                         settings.tunnelScriptingEnabled,
                         settings,
+                        entry = outerConfig?.let { entryTunnelOf(tunnelConfig) },
                     ),
                 mode = backendMode,
                 tunnelDnsConfig = tunnelDnsConfig,
@@ -362,10 +385,13 @@ class TunnelCoordinator(
                 )
             }
             .onFailure {
-                Timber.e(it)
+                log.e(it) { it.message ?: "Error" }
                 _errors.emit(TunnelErrorEvent.from(it, tunnelConfig.id))
             }
     }
+
+    private suspend fun entryTunnelOf(exit: TunnelConfig): TunnelConfig? =
+        exit.entryTunnelId?.takeIf { it != exit.id }?.let { tunnelRepository.getById(it) }
 
     private suspend fun resolveOuterConfig(
         exit: TunnelConfig,
@@ -374,58 +400,56 @@ class TunnelCoordinator(
     ): Config? {
         val entryId = exit.entryTunnelId ?: return null
         if (entryId == exit.id) {
-            Timber.w("Ignoring self-referential entry tunnel on ${exit.name}")
+            log.w { "Ignoring self-referential entry tunnel on ${exit.name}" }
             return null
         }
         val entry = tunnelRepository.getById(entryId)
         if (entry == null) {
-            Timber.w("Entry tunnel id=$entryId missing for ${exit.name}; starting one-hop")
+            log.w { "Entry tunnel id=$entryId missing for ${exit.name}; starting one-hop" }
             return null
         }
         return runCatching {
             var outer = AmneziaConfigNormalizer.ensureAmneziaCompatibility(entry.getConfig())
-            if (policy.amnezia) {
+            // Core merges the entry's excluded apps into the VPN's app list, so a global app
+            // list replaces the entry's too
+            if (policy.amnezia || policy.splitTunnel) {
                 outer =
                     ConfigReconciler.reconcileConfig(
                         outer,
                         globalConfig,
                         ConfigReconciler.ConfigReconcilePolicy(
                             dns = false,
-                            splitTunnel = false,
-                            amnezia = true,
+                            splitTunnel = policy.splitTunnel,
+                            amnezia = policy.amnezia,
                         ),
                     )
             }
             outer
         }
             .onFailure {
-                Timber.e(it, "Failed to load entry tunnel ${entry.name} for ${exit.name}")
+                log.e(it) { "Failed to load entry tunnel ${entry.name} for ${exit.name}" }
             }
             .getOrNull()
-    }
-
-    suspend fun startDefault() {
-        tunnelRepository.getDefaultTunnel()?.let { tunnel -> startTunnel(tunnel) }
     }
 
     suspend fun restartActiveTunnels() = tunnelMutex.withLock {
         val configs =
             backendStatus.value.activeTunnels.keys.mapNotNull { tunnelRepository.getById(it) }
         if (configs.isEmpty()) return@withLock
-        stopActiveTunnelsInternal(TunnelActionSource.USER, persistLastActive = true)
+        stopActiveTunnelsInternal(TunnelActionSource.USER, persistLastActive = true, handOff = true)
         configs.forEach { startTunnelInternal(it, TunnelActionSource.USER) }
     }
 
     /**
-     * Rebuild the kill-switch TUN in place. HEV is rebound to the new fd by VpnService using the
-     * still-running SOCKS listener
+     * Turns the kill switch on or off, or rebuilds its interface for new settings. Running tunnels
+     * keep going, moved behind it or out from it by the backend.
      */
-    // Not cancellable so leaving the screen mid rebuild left a new TUN without HEV rebound
-    suspend fun applyLockdownSettings(settings: LockdownSettings): Result<Unit> =
+    // Not cancellable so leaving the screen mid rebuild can't leave the kill switch half applied
+    suspend fun applyKillSwitch(settings: LockdownSettings): Result<Unit> =
         withContext(NonCancellable) {
             tunnelMutex.withLock {
-                tunnelProvider.setLockDown(settings).onFailure {
-                    Timber.e(it, "Failed to apply lockdown/kill-switch settings")
+                tunnelProvider.applyKillSwitch(settings).onFailure {
+                    log.e(it) { "Failed to apply the kill switch settings" }
                 }
             }
         }
@@ -450,6 +474,8 @@ class TunnelCoordinator(
     // for quick settings tile
     suspend fun toggleActiveTunnels(source: TunnelActionSource = TunnelActionSource.USER) =
         tunnelMutex.withLock {
+            // A cold start from the tile has no status yet and would start instead of stop
+            bootstrapCoordinator.isReady.first { it }
             if (source == TunnelActionSource.USER) {
                 markUserOverride()
             }
@@ -484,6 +510,13 @@ class TunnelCoordinator(
             .ifEmpty { listOfNotNull(tunnelRepository.getDefaultTunnel()) }
 
     private suspend fun stopTunnelInternal(id: Int, source: TunnelActionSource) {
+        val active = backendStatus.value.activeTunnels
+        val isLastProxyTunnel =
+            active[id]?.mode is BackendMode.Proxy &&
+                active.none { [otherId, tunnel] ->
+                    otherId != id && tunnel.mode is BackendMode.Proxy
+                }
+        if (isLastProxyTunnel) adGuardAutomation.beforeProxyStop()
         tunnelProvider
             .stopTunnel(id)
             .onSuccess {
@@ -495,11 +528,19 @@ class TunnelCoordinator(
             .onFailure { _errors.emit(TunnelErrorEvent.from(it, id)) }
     }
 
+    /**
+     * [handOff] means a start follows right away, so AdGuard keeps pointing at the proxy instead of
+     * sending traffic outside the tunnel for a moment.
+     */
     private suspend fun stopActiveTunnelsInternal(
         source: TunnelActionSource = TunnelActionSource.USER,
         persistLastActive: Boolean,
+        handOff: Boolean = false,
     ) {
         val active = tunnelProvider.backendStatus.value.activeTunnels
+        if (!handOff && tunnelProvider.backendStatus.value.hasProxyTunnel()) {
+            adGuardAutomation.beforeProxyStop()
+        }
 
         active.keys.forEach { id ->
             _actions.emit(TunnelActionEvent.Stopped(tunnelId = id, source = source))

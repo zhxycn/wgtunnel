@@ -6,29 +6,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.unit.dp
 import com.zaneschepke.wireguardautotunnel.R
+import com.zaneschepke.wireguardautotunnel.ui.common.text.DescriptionText
 import com.zaneschepke.wireguardautotunnel.ui.common.textbox.ConfigurationTextBox
 import com.zaneschepke.wireguardautotunnel.ui.state.EditablePeer
 
 @Composable
 fun PeerFields(peer: EditablePeer, onPeerChange: (EditablePeer) -> Unit, showKey: Boolean) {
-    val locale = Locale.current.platformLocale
+    val locale = LocalLocale.current.platformLocale
     val keyboardController = LocalSoftwareKeyboardController.current
     val keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() })
     val keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
@@ -50,8 +51,8 @@ fun PeerFields(peer: EditablePeer, onPeerChange: (EditablePeer) -> Unit, showKey
             modifier = Modifier.fillMaxWidth(),
         )
         ConfigurationTextBox(
-            visualTransformation =
-                if (showPresharedKey) VisualTransformation.None else PasswordVisualTransformation(),
+            textObfuscationMode =
+                if (showPresharedKey) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
             value = peer.preSharedKey,
             enabled = true,
             hint = stringResource(R.string.optional),
@@ -94,6 +95,26 @@ fun PeerFields(peer: EditablePeer, onPeerChange: (EditablePeer) -> Unit, showKey
             hint =
                 stringResource(R.string.hint_template, stringResource(R.string.comma_separated))
                     .lowercase(locale),
+            modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+        )
+        val effective =
+            remember(peer.allowedIps, peer.disallowedIps) {
+                runCatching { peer.effectiveAllowedIps() }.getOrNull()
+            }
+        ConfigurationTextBox(
+            value = peer.disallowedIps,
+            onValueChange = { onPeerChange(peer.copy(disallowedIps = it)) },
+            label = stringResource(R.string.disallowed_ips),
+            hint = stringResource(R.string.optional),
+            supportingText = {
+                DescriptionText(
+                    effective?.let {
+                        stringResource(R.string.effective_allowed_ips, it.ifEmpty { "-" })
+                    } ?: stringResource(R.string.disallowed_ips_description),
+                )
+            },
             modifier = Modifier.fillMaxWidth(),
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,

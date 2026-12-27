@@ -30,4 +30,24 @@ class RoomAutoTunnelSettingsRepository(private val autoTunnelSettingsDao: AutoTu
     override suspend fun updateDisableOnCaptivePortal(enabled: Boolean) {
         autoTunnelSettingsDao.updateDisableOnCaptivePortal(enabled)
     }
+
+    override suspend fun updateWifiWithoutInternetAsMobile(enabled: Boolean) {
+        autoTunnelSettingsDao.updateWifiWithoutInternetAsMobile(enabled)
+    }
+
+    override suspend fun updateAndroidAutoSettle(enabled: Boolean) {
+        autoTunnelSettingsDao.updateAndroidAutoSettle(enabled)
+    }
+
+    override suspend fun updateRespectOtherVpn(enabled: Boolean) {
+        autoTunnelSettingsDao.updateRespectOtherVpn(enabled)
+    }
+
+    override suspend fun updateTunnelFallback(enabled: Boolean) {
+        autoTunnelSettingsDao.updateTunnelFallback(enabled)
+    }
+
+    override suspend fun updateWifiStopDelay(seconds: Int) {
+        autoTunnelSettingsDao.updateWifiStopDelay(seconds)
+    }
 }

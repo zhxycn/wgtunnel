@@ -1,5 +1,6 @@
 package com.zaneschepke.wireguardautotunnel.data.repository
 
+import co.touchlab.kermit.Logger
 import com.zaneschepke.wireguardautotunnel.data.DataStoreManager
 import com.zaneschepke.wireguardautotunnel.data.entity.AppState as Entity
 import com.zaneschepke.wireguardautotunnel.data.mapper.toDomain
@@ -13,21 +14,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.plus
-import timber.log.Timber
+
+private val log = Logger.withTag("DataStoreAppStateRepository")
 
 class DataStoreAppStateRepository(
     private val dataStoreManager: DataStoreManager,
     applicationScope: CoroutineScope,
     ioDispatcher: CoroutineDispatcher,
 ) : AppStateRepository {
-    override suspend fun isLocationDisclosureShown(): Boolean {
-        return dataStoreManager.getFromStore(DataStoreManager.locationDisclosureShown) ?: false
-    }
-
-    override suspend fun setLocationDisclosureShown(shown: Boolean) {
-        dataStoreManager.saveToDataStore(DataStoreManager.locationDisclosureShown, shown)
-    }
-
     override suspend fun isBatteryOptimizationDisableShown(): Boolean {
         return dataStoreManager.getFromStore(DataStoreManager.batteryDisableShown) ?: false
     }
@@ -126,8 +120,6 @@ class DataStoreAppStateRepository(
                 prefs?.let { pref ->
                     try {
                         Entity(
-                            isLocationDisclosureShown =
-                                pref[DataStoreManager.locationDisclosureShown] ?: false,
                             isBatteryOptimizationDisableShown =
                                 pref[DataStoreManager.batteryDisableShown] ?: false,
                             isNotificationPermissionRequested =
@@ -138,7 +130,7 @@ class DataStoreAppStateRepository(
                                 pref[DataStoreManager.desktopPromptShown] ?: false,
                         )
                     } catch (e: IllegalArgumentException) {
-                        Timber.e(e)
+                        log.e(e) { e.message ?: "Error" }
                         Entity()
                     }
                 } ?: Entity()

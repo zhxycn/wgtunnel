@@ -7,6 +7,8 @@ sealed class LocalSideEffect {
 
     data object CopyToClipboard : LocalSideEffect()
 
+    data object PasteFromClipboard : LocalSideEffect()
+
     sealed class Sheet : LocalSideEffect() {
 
         data object ImportTunnels : Sheet()
@@ -26,8 +28,6 @@ sealed class LocalSideEffect {
         data object QR : Modal()
 
         data object SelectTunnel : Modal()
-
-        data object RecoveryDetails : Modal()
     }
 
     sealed class SelectedTunnels : LocalSideEffect() {

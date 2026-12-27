@@ -15,6 +15,8 @@ sealed interface TunnelErrorEvent {
 
     data class ConfigMissingDns(val tunnelId: Int) : TunnelErrorEvent
 
+    data class MultihopNoAppsLeft(val tunnelId: Int) : TunnelErrorEvent
+
     companion object {
         fun from(throwable: Throwable, id: Int): TunnelErrorEvent {
             return when (throwable) {
@@ -32,6 +34,9 @@ sealed interface TunnelErrorEvent {
                 }
                 is BackendException.ConfigMissingDNS -> {
                     ConfigMissingDns(id)
+                }
+                is BackendException.MultihopNoAppsLeft -> {
+                    MultihopNoAppsLeft(id)
                 }
                 else -> InternalFailure(id, throwable.message ?: "Unknown")
             }

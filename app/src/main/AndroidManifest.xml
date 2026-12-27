@@ -25,13 +25,6 @@
     <!--start service on boot permission-->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-	<permission
-		android:name="${applicationId}.permission.CONTROL_TUNNELS"
-		android:label="@string/app_permission_title"
-		android:description="@string/app_permission_description"
-		android:icon="@mipmap/ic_launcher"
-		android:protectionLevel="dangerous" />
-
     <uses-feature
         android:name="android.software.leanback"
         android:required="false" />
@@ -47,6 +40,12 @@
     
 	<uses-feature android:name="android.hardware.wifi"
 		android:required="false"/>
+
+    <!--Android Auto connection state, for pausing auto tunnel-->
+    <queries>
+        <provider android:authorities="androidx.car.app.connection" />
+    </queries>
+
     <application
         android:name=".WireGuardAutoTunnel"
         android:allowBackup="false"
@@ -67,7 +66,7 @@
             android:name=".MainActivity"
             android:exported="true"
 			android:windowSoftInputMode="adjustResize"
-            android:theme="@style/Theme.WireguardAutoTunnel"
+            android:theme="@style/Theme.App.Start"
 			android:configChanges="orientation|screenSize|keyboardHidden"
 			>
 
@@ -158,9 +157,14 @@
             android:theme="@style/Theme.WireguardAutoTunnel.PinGate" />
 
 		<activity
+			android:name=".service.widget.WidgetKillSwitchActivity"
+			android:exported="false"
+			android:excludeFromRecents="true"
+			android:taskAffinity=""
+			android:theme="@style/Theme.WireguardAutoTunnel.PinGate" />
+		<activity
 			android:name=".core.lock.PinGateActivity"
 			android:exported="false"
-			android:noHistory="true"
 			android:excludeFromRecents="true"
 			android:taskAffinity=""
 			android:theme="@style/Theme.WireguardAutoTunnel.PinGate" />
@@ -205,7 +209,7 @@
         <service
             android:name=".service.tile.AutoTunnelControlTile"
             android:exported="true"
-            android:icon="@drawable/qs_logo"
+            android:icon="@drawable/qs_logo_auto"
             android:label="@string/auto_tunnel"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <meta-data
@@ -260,8 +264,6 @@
                 <action android:name="com.zaneschepke.wireguardautotunnel.TOGGLE_TUNNEL" />
 				<action android:name="com.zaneschepke.wireguardautotunnel.START_AUTO_TUNNEL" />
 				<action android:name="com.zaneschepke.wireguardautotunnel.STOP_AUTO_TUNNEL" />
-				<action android:name="com.zaneschepke.wireguardautotunnel.START_KILL_SWITCH" />
-				<action android:name="com.zaneschepke.wireguardautotunnel.STOP_KILL_SWITCH" />
 			</intent-filter>
 		</receiver>
 		<!--DownloadManager events for in-app updates. Must be exported -->
@@ -274,9 +276,21 @@
 			</intent-filter>
 		</receiver>
 		<receiver
-			android:name=".core.broadcast.NotificationActionReceiver"
-			android:exported="false"
-			android:permission="${applicationId}.permission.CONTROL_TUNNELS">
+			android:name=".service.widget.TunnelWidgetReceiver"
+			android:exported="true"
+			android:label="@string/tunnel_control">
+			<intent-filter>
+				<action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+			</intent-filter>
+			<meta-data
+				android:name="android.appwidget.provider"
+				android:resource="@xml/tunnel_widget_info" />
 		</receiver>
+		<receiver
+			android:name=".service.widget.TunnelWidgetActionReceiver"
+			android:exported="false" />
+		<receiver
+			android:name=".core.broadcast.NotificationActionReceiver"
+			android:exported="false" />
     </application>
 </manifest>

@@ -9,19 +9,27 @@ import androidx.room.TypeConverters
 import androidx.room.migration.AutoMigrationSpec
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.zaneschepke.wireguardautotunnel.data.dao.AutoTunnelSettingsDao
+import com.zaneschepke.wireguardautotunnel.data.dao.DisplaySettingsDao
 import com.zaneschepke.wireguardautotunnel.data.dao.DnsSettingsDao
 import com.zaneschepke.wireguardautotunnel.data.dao.GeneralSettingsDao
+import com.zaneschepke.wireguardautotunnel.data.dao.IntegrationSettingsDao
 import com.zaneschepke.wireguardautotunnel.data.dao.LockdownSettingsDao
 import com.zaneschepke.wireguardautotunnel.data.dao.MonitoringSettingsDao
+import com.zaneschepke.wireguardautotunnel.data.dao.NotificationSettingsDao
 import com.zaneschepke.wireguardautotunnel.data.dao.ProxySettingsDao
+import com.zaneschepke.wireguardautotunnel.data.dao.SecuritySettingsDao
 import com.zaneschepke.wireguardautotunnel.data.dao.TunnelConfigDao
 import com.zaneschepke.wireguardautotunnel.data.dao.TunnelGroupDao
 import com.zaneschepke.wireguardautotunnel.data.entity.AutoTunnelSettings
+import com.zaneschepke.wireguardautotunnel.data.entity.DisplaySettings
 import com.zaneschepke.wireguardautotunnel.data.entity.DnsSettings
 import com.zaneschepke.wireguardautotunnel.data.entity.GeneralSettings
+import com.zaneschepke.wireguardautotunnel.data.entity.IntegrationSettings
 import com.zaneschepke.wireguardautotunnel.data.entity.LockdownSettings
 import com.zaneschepke.wireguardautotunnel.data.entity.MonitoringSettings
+import com.zaneschepke.wireguardautotunnel.data.entity.NotificationSettings
 import com.zaneschepke.wireguardautotunnel.data.entity.ProxySettings
+import com.zaneschepke.wireguardautotunnel.data.entity.SecuritySettings
 import com.zaneschepke.wireguardautotunnel.data.entity.TunnelConfig
 import com.zaneschepke.wireguardautotunnel.data.entity.TunnelGroup
 
@@ -36,8 +44,12 @@ import com.zaneschepke.wireguardautotunnel.data.entity.TunnelGroup
             MonitoringSettings::class,
             DnsSettings::class,
             LockdownSettings::class,
+            DisplaySettings::class,
+            NotificationSettings::class,
+            SecuritySettings::class,
+            IntegrationSettings::class,
         ],
-    version = 43,
+    version = 53,
     autoMigrations =
         [
             AutoMigration(from = 1, to = 2),
@@ -78,6 +90,14 @@ import com.zaneschepke.wireguardautotunnel.data.entity.TunnelGroup
             AutoMigration(from = 39, to = 40),
             AutoMigration(from = 40, to = 41),
             AutoMigration(from = 41, to = 42),
+            AutoMigration(from = 43, to = 44),
+            AutoMigration(from = 44, to = 45),
+            AutoMigration(from = 46, to = 47),
+            AutoMigration(from = 47, to = 48),
+            AutoMigration(from = 48, to = 49, spec = KillSwitchMigration::class),
+            AutoMigration(from = 50, to = 51),
+            AutoMigration(from = 51, to = 52, spec = ThemeSplitMigration::class),
+            AutoMigration(from = 52, to = 53),
         ],
     exportSchema = true,
 )
@@ -98,6 +118,14 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun lockdownSettingsDao(): LockdownSettingsDao
 
     abstract fun dnsSettingsDao(): DnsSettingsDao
+
+    abstract fun displaySettingsDao(): DisplaySettingsDao
+
+    abstract fun notificationSettingsDao(): NotificationSettingsDao
+
+    abstract fun securitySettingsDao(): SecuritySettingsDao
+
+    abstract fun integrationSettingsDao(): IntegrationSettingsDao
 }
 
 @DeleteColumn(tableName = "Settings", columnName = "default_tunnel")
@@ -247,3 +275,59 @@ class SeamlessRecoveryMigration : AutoMigrationSpec
     ),
 )
 class TunnelDnsMigration : AutoMigrationSpec
+
+// Lockdown was an app mode (2). It's now the kill switch, on top of VPN mode.
+class KillSwitchMigration : AutoMigrationSpec {
+    override fun onPostMigrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "INSERT INTO lockdown_settings (id) SELECT NULL " +
+                "WHERE NOT EXISTS (SELECT 1 FROM lockdown_settings)",
+        )
+        db.execSQL(
+            """
+            UPDATE lockdown_settings SET enabled = 1
+            WHERE EXISTS (SELECT 1 FROM general_settings WHERE app_mode = 2)
+            """
+                .trimIndent(),
+        )
+        db.execSQL("UPDATE general_settings SET app_mode = 0 WHERE app_mode = 2")
+    }
+}
+
+/**
+ * Splits the old single theme into light/dark mode, dark background and colors, keeping each user's
+ * look. AMOLED's accent becomes a custom color, and AMOLED Dynamic keeps it too, since that's what
+ * it fell back to before Android 12.
+ */
+class ThemeSplitMigration : AutoMigrationSpec {
+    override fun onPostMigrate(db: SupportSQLiteDatabase) {
+        // SQLite reads every SET expression from the row as it was, so theme is rewritten last
+        db.execSQL(
+            """
+            UPDATE display_settings SET
+                dark_background = CASE UPPER(theme)
+                    WHEN 'DARKER' THEN 'DARKER'
+                    WHEN 'AMOLED' THEN 'BLACK'
+                    WHEN 'AMOLED_DYNAMIC' THEN 'BLACK'
+                    ELSE 'DEFAULT' END,
+                use_system_colors = CASE WHEN UPPER(theme) IN ('DYNAMIC', 'AMOLED_DYNAMIC')
+                    THEN 1 ELSE 0 END,
+                custom_seed_color = CASE WHEN UPPER(theme) IN ('AMOLED', 'AMOLED_DYNAMIC')
+                    THEN $ELECTRIC_TEAL_ARGB ELSE NULL END,
+                theme = CASE UPPER(theme)
+                    WHEN 'LIGHT' THEN 'LIGHT'
+                    WHEN 'DARK' THEN 'DARK'
+                    WHEN 'DARKER' THEN 'DARK'
+                    WHEN 'AMOLED' THEN 'DARK'
+                    WHEN 'AMOLED_DYNAMIC' THEN 'DARK'
+                    ELSE 'SYSTEM' END
+            """
+                .trimIndent(),
+        )
+    }
+
+    private companion object {
+        // 0xFF4DD0E1 as a signed ARGB int
+        const val ELECTRIC_TEAL_ARGB = -11677471
+    }
+}

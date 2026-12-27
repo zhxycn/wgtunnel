@@ -19,8 +19,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.unit.dp
 import com.zaneschepke.wireguardautotunnel.R
 import com.zaneschepke.wireguardautotunnel.domain.model.InstalledPackage
@@ -30,6 +30,7 @@ import com.zaneschepke.wireguardautotunnel.ui.common.button.SurfaceRow
 import com.zaneschepke.wireguardautotunnel.ui.common.label.GroupLabel
 import com.zaneschepke.wireguardautotunnel.ui.common.text.DescriptionText
 import com.zaneschepke.wireguardautotunnel.ui.screens.tunnels.splittunnel.state.SplitBehavior
+import com.zaneschepke.wireguardautotunnel.ui.state.MultihopSplitNote
 import com.zaneschepke.wireguardautotunnel.ui.state.SplitAppListSummary
 
 @Composable
@@ -43,13 +44,16 @@ fun SplitTunnelContent(
     globalOverride: SplitAppListSummary? = null,
     strictSplitEnabled: Boolean? = null,
     onStrictSplitClick: () -> Unit = {},
+    multihopNote: MultihopSplitNote? = null,
+    inactiveNotice: Pair<String, String>? = null,
+    entryFor: List<String> = emptyList(),
 ) {
     val isTv = LocalIsAndroidTV.current
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (isTv) focusRequester.requestFocus() }
 
     var query by rememberSaveable { mutableStateOf("") }
-    val locale = Locale.current
+    val locale = LocalLocale.current
     // Pin the selection from the first time this mode is shown.
     val showApps = activeBehavior != SplitBehavior.ALL
     val pinnedByBehavior = remember { mutableMapOf<SplitBehavior, Set<String>>() }
@@ -75,11 +79,27 @@ fun SplitTunnelContent(
         }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        if (inactiveNotice != null) {
+            InfoNotice(title = inactiveNotice.first, message = inactiveNotice.second)
+        }
         if (globalOverride != null) {
             InfoNotice(
                 title = stringResource(R.string.managed_globally),
                 message = stringResource(R.string.split_override_notice),
                 detail = splitAppsLabel(globalOverride),
+            )
+        }
+        if (multihopNote != null) {
+            InfoNotice(
+                title = stringResource(R.string.multihop),
+                message = multihopSplitLabel(multihopNote),
+            )
+        }
+        if (entryFor.isNotEmpty()) {
+            InfoNotice(
+                title = stringResource(R.string.multihop),
+                message =
+                    stringResource(R.string.multihop_entry_for_notice, entryFor.joinToString()),
             )
         }
         SplitBehaviorOptions(

@@ -23,10 +23,15 @@ class StrictSplitDefaults(
 ) {
     val notice: Flow<StrictSplitNotice?> = appStateRepository.strictSplitNotice
 
-    suspend fun beforeStart(settings: GeneralSettings, runConfig: Config): GeneralSettings {
+    suspend fun beforeStart(
+        settings: GeneralSettings,
+        runConfig: Config,
+        killSwitch: Boolean,
+    ): GeneralSettings {
         if (
             Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
                 settings.tunnelMode != TunnelMode.VPN ||
+                killSwitch ||
                 settings.strictSplitTunnelEnabled ||
                 !runConfig.leavesAppsOff() ||
                 appStateRepository.isStrictSplitDecided() ||
@@ -39,7 +44,7 @@ class StrictSplitDefaults(
             RussiaHint.TELEPHONY -> {
                 appStateRepository.setStrictSplitDecided(true)
                 val enabled = settings.copy(strictSplitTunnelEnabled = true)
-                settingsRepository.upsert(enabled)
+                settingsRepository.updateStrictSplitTunnel(true)
                 appStateRepository.setStrictSplitNotice(StrictSplitNotice.ENABLED)
                 enabled
             }
@@ -59,8 +64,7 @@ class StrictSplitDefaults(
         appStateRepository.setStrictSplitDecided(true)
         appStateRepository.setStrictSplitNotice(null)
         if (enable) {
-            val settings = settingsRepository.flow.first()
-            settingsRepository.upsert(settings.copy(strictSplitTunnelEnabled = true))
+            settingsRepository.updateStrictSplitTunnel(true)
             settingsRepository.flow.first { it.strictSplitTunnelEnabled }
         }
     }

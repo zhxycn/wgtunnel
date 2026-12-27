@@ -38,13 +38,13 @@ configure<ApplicationExtension> {
 
     androidResources { generateLocaleConfig = true }
 
+    // Translations come from Crowdin and fall back to English until they land
+    lint { disable += "MissingTranslation" }
+
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
     }
-
-    // fix okhttp proguard issue
-    packaging { resources { pickFirsts.add("okhttp3/internal/publicsuffix/publicsuffixes.gz") } }
 
     splits {
         abi {
@@ -120,6 +120,10 @@ configure<ApplicationExtension> {
                 "FILE_PROVIDER_AUTHORITY",
                 "\"${Constants.APP_NAME}.provider.debug\"",
             )
+            // LeakCanary stays installed but off unless built with -Pleakcanary=true
+            val leakCanary = providers.gradleProperty("leakcanary").getOrElse("false")
+            buildConfigField("boolean", "LEAK_CANARY", leakCanary)
+            resValue("bool", "leak_canary_add_launcher_icon", leakCanary)
         }
 
         create(Constants.NIGHTLY) {
@@ -216,7 +220,7 @@ dependencies {
     implementation(libs.bundles.androidx.core.full)
     implementation(libs.bundles.androidx.lifecycle.core)
     implementation(libs.bundles.androidx.appcompat)
-    implementation(libs.bundles.androidx.storage)
+    implementation(libs.androidx.biometric)
 
     // Compose setup
     implementation(platform(libs.androidx.compose.bom))
@@ -228,8 +232,7 @@ dependencies {
     implementation(libs.bundles.androidx.navigation3)
     implementation(libs.bundles.navigation.lifecycle)
 
-    // Material and icons
-    implementation(libs.bundles.google.material)
+    // Icons
     implementation(libs.bundles.material.icons)
 
     // Database
@@ -252,7 +255,7 @@ dependencies {
 
     // UI utilities
     implementation(libs.bundles.ui.utilities)
-    implementation(libs.lottie.compose)
+    implementation(libs.bundles.glance)
     implementation(libs.sonner)
     implementation(libs.aboutlibraries.compose)
 
@@ -271,12 +274,12 @@ dependencies {
     testImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(libs.androidx.uiautomator)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test)
     androidTestImplementation(libs.androidx.room.testing)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.manifest)
-
     debugImplementation(libs.leakcanary.android)
 
     // DI
@@ -285,8 +288,6 @@ dependencies {
     implementation(libs.koin.android)
     implementation(libs.koin.compose.viewmodel)
     implementation(libs.koin.androidx.compose)
-    implementation(libs.koin.androidx.navigation)
-    implementation(libs.koin.lazy)
     implementation(libs.koin.worker)
 }
 

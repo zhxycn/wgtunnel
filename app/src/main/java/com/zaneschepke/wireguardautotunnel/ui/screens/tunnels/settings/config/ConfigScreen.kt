@@ -21,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -35,7 +37,9 @@ import com.zaneschepke.wireguardautotunnel.ui.common.scroll.appScrollbar
 import com.zaneschepke.wireguardautotunnel.ui.screens.tunnels.settings.config.components.QrCodeDialog
 import com.zaneschepke.wireguardautotunnel.ui.sideeffect.LocalSideEffect
 import com.zaneschepke.wireguardautotunnel.ui.theme.ConfigHeaderColor
+import com.zaneschepke.wireguardautotunnel.ui.theme.ConfigHeaderColorLight
 import com.zaneschepke.wireguardautotunnel.ui.theme.ConfigKeyColor
+import com.zaneschepke.wireguardautotunnel.ui.theme.ConfigKeyColorLight
 import com.zaneschepke.wireguardautotunnel.util.StringValue
 import com.zaneschepke.wireguardautotunnel.util.extensions.isTextTooLargeForQr
 import com.zaneschepke.wireguardautotunnel.viewmodel.SharedAppViewModel
@@ -73,30 +77,36 @@ fun ConfigScreen(
             }
         }
 
+    val exportConfig =
+        remember(tunnel.quickConfig, tunnel.autoAddressPrefixes) {
+            tunnel.exportQuickConfig().withPrefixAddress(tunnel.autoAddressPrefixes)
+        }
     val rawConfig by
         remember(
             liveConfig,
             uiState.activeConfig,
             uiState.lastStatsAtMs,
-            uiState.tunnel?.quickConfig,
+            tunnel.quickConfig,
+            tunnel.autoAddressPrefixes,
             now,
         ) {
             derivedStateOf {
                 if (liveConfig) {
                     uiState.activeConfig?.asQuickString() ?: uiState.tunnel?.quickConfig ?: ""
                 } else {
-                    uiState.tunnel?.quickConfig ?: ""
+                    tunnel.quickConfig.withPrefixAddress(tunnel.autoAddressPrefixes)
                 }
             }
         }
-    val exportConfig =
-        remember(tunnel.quickConfig, tunnel.autoAddressPrefixes) {
-            tunnel.quickConfig.withPrefixAddress(tunnel.autoAddressPrefixes)
+
+    val entryConfig by
+        remember(liveConfig, uiState.outerActiveConfig, uiState.lastStatsAtMs, now) {
+            derivedStateOf {
+                if (liveConfig) uiState.outerActiveConfig?.asQuickString() else null
+            }
         }
-    val displayConfig by
-        remember(rawConfig, exportConfig, liveConfig) {
-            derivedStateOf { if (liveConfig) rawConfig else exportConfig }
-        }
+    val entryName =
+        tunnel.entryTunnelId?.let { id -> uiState.userTunnels.firstOrNull { it.id == id }?.name }
 
     sharedViewModel.collectSideEffect { sideEffect ->
         when (sideEffect) {
@@ -136,12 +146,31 @@ fun ConfigScreen(
                     orientation = Orientation.Vertical,
                 ),
     ) {
-        val displayText by
-            remember(displayConfig, showKeys) {
-                derivedStateOf { maskSensitive(displayConfig, showKeys) }
+        val exitHeading =
+            listOfNotNull(stringResource(R.string.exit_tunnel), tunnel.name).joinToString(" · ")
+        val entryHeading =
+            listOfNotNull(stringResource(R.string.entry_tunnel), entryName).joinToString(" · ")
+        val shownConfig by
+            remember(rawConfig, entryConfig, exitHeading, entryHeading) {
+                derivedStateOf {
+                    entryConfig?.let { entry ->
+                        commentHeading(exitHeading) +
+                            rawConfig.trimEnd() +
+                            "\n\n" +
+                            commentHeading(entryHeading) +
+                            entry
+                    } ?: rawConfig
+                }
             }
+        val displayText by
+            remember(shownConfig, showKeys) {
+                derivedStateOf { maskSensitive(shownConfig, showKeys) }
+            }
+        val lightBackground = MaterialTheme.colorScheme.surface.luminance() > 0.5f
         val annotated by
-            remember(displayText) { derivedStateOf { buildConfigAnnotatedString(displayText) } }
+            remember(displayText, lightBackground) {
+                derivedStateOf { buildConfigAnnotatedString(displayText, lightBackground) }
+            }
 
         SelectionContainer {
             Text(
@@ -175,7 +204,14 @@ private fun String.withPrefixAddress(prefixes: String): String {
     return lines.joinToString("\n")
 }
 
-fun buildConfigAnnotatedString(text: String): AnnotatedString {
+private fun commentHeading(title: String): String {
+    val rule = "# " + "-".repeat(40)
+    return "$rule\n# $title\n$rule\n"
+}
+
+fun buildConfigAnnotatedString(text: String, lightBackground: Boolean): AnnotatedString {
+    val headerColor = if (lightBackground) ConfigHeaderColorLight else ConfigHeaderColor
+    val keyColor = if (lightBackground) ConfigKeyColorLight else ConfigKeyColor
     val headerRegex = "\\[(Interface|Peer)]".toRegex()
     val keyRegex = "(?m)^[a-zA-Z0-9]+(?=\\s*=)".toRegex()
     val commentRegex = "#.*".toRegex()
@@ -185,7 +221,7 @@ fun buildConfigAnnotatedString(text: String): AnnotatedString {
     // Headers
     headerRegex.findAll(text).forEach {
         builder.addStyle(
-            SpanStyle(color = ConfigHeaderColor, fontWeight = FontWeight.Bold),
+            SpanStyle(color = headerColor, fontWeight = FontWeight.Bold),
             it.range.first,
             it.range.last + 1,
         )
@@ -193,7 +229,7 @@ fun buildConfigAnnotatedString(text: String): AnnotatedString {
 
     // Keys
     keyRegex.findAll(text).forEach {
-        builder.addStyle(SpanStyle(color = ConfigKeyColor), it.range.first, it.range.last + 1)
+        builder.addStyle(SpanStyle(color = keyColor), it.range.first, it.range.last + 1)
     }
 
     // Comments
